@@ -2,7 +2,7 @@
   Open Rowing Monitor, https://github.com/JaapvanEkris/openrowingmonitor
 */
 // @vitest-environment happy-dom
-import { test, expect, describe, vi, beforeEach } from 'vitest'
+import { test, expect, describe, vi, beforeEach, afterEach } from 'vitest'
 
 import { APP_STATE } from '../store/appState'
 import type { AppState } from '../store/types'
@@ -13,8 +13,10 @@ class MockWebSocket {
   listeners: Record<string, Function[]> = {}
   sentMessages: string[] = []
   readyState = 1
+  url: string
 
-  constructor () {
+  constructor (url: string) {
+    this.url = url
     MockWebSocket.instances.push(this)
   }
 
@@ -56,6 +58,47 @@ function createTestApp () {
   const app = createApp(appInterface)
   return { app, appInterface, state }
 }
+
+describe('websocket url', () => {
+  const originalLocation = globalThis.location
+
+  afterEach(() => {
+    vi.stubGlobal('location', originalLocation)
+    vi.unstubAllEnvs()
+  })
+
+  // Vitest sets import.meta.env.DEV, so a production build has to be requested explicitly
+  function websocketUrlFor (pageUrl: string, { dev }: { dev: boolean }) {
+    vi.stubEnv('DEV', dev)
+    vi.stubGlobal('location', new URL(pageUrl))
+    createTestApp()
+    return MockWebSocket.instances[MockWebSocket.instances.length - 1].url
+  }
+
+  test('should use an unencrypted websocket on a http page', () => {
+    expect(websocketUrlFor('http://rower.local/', { dev: false })).toBe('ws://rower.local/websocket')
+  })
+
+  test('should keep a non-default port on a http page', () => {
+    expect(websocketUrlFor('http://rower.local:8080/?mode=kiosk', { dev: false })).toBe('ws://rower.local:8080/websocket')
+  })
+
+  test('should use an encrypted websocket on a https page', () => {
+    expect(websocketUrlFor('https://rower.local/', { dev: false })).toBe('wss://rower.local/websocket')
+  })
+
+  test('should keep a non-default port on a https page', () => {
+    expect(websocketUrlFor('https://rower.local:8443/?mode=standalone', { dev: false })).toBe('wss://rower.local:8443/websocket')
+  })
+
+  test('should connect to the webserver on port 80 from the dev server', () => {
+    expect(websocketUrlFor('http://localhost:5173/', { dev: true })).toBe('ws://localhost:80/websocket')
+  })
+
+  test('should not encrypt the connection to port 80 when the dev server uses https', () => {
+    expect(websocketUrlFor('https://localhost:5173/', { dev: true })).toBe('ws://localhost:80/websocket')
+  })
+})
 
 describe('handleAction', () => {
   test('should send the correct WebSocket command for switchBlePeripheralMode', () => {

@@ -22,8 +22,11 @@ export function createApp (app: AppInterface) {
 
   let initialWebsocketOpenend = true
   function initWebsocket () {
+    // Browsers block an unencrypted websocket on a page served over HTTPS (e.g. by a reverse proxy), so follow the page.
+    // The Vite dev server is the exception: there we connect directly to ORM's own webserver on port 80, which has no TLS.
+    const backend = import.meta.env.DEV ? `ws://${location.hostname}:80` : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`
     // use the native websocket implementation of browser to communicate with backend
-    socket = new WebSocket(`ws://${import.meta.env.DEV ? `${location.hostname}:${80}` : location.host}/websocket`)
+    socket = new WebSocket(`${backend}/websocket`)
 
     socket.addEventListener('open', () => {
       console.log('websocket opened')
