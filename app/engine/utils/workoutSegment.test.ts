@@ -411,6 +411,62 @@ describe('Behaviour of the WorkoutSegment with different split types', () => {
   })
 })
 
+describe('Behaviour of the WorkoutSegment when summarizing calorie intervals', () => {
+  const startingPoint = {
+    timestamp: new Date(),
+    totalMovingTime: 0,
+    totalLinearDistance: 0,
+    totalCalories: 0,
+    metricsContext: {}
+  }
+
+  // Plans received via MQTT or the websocket can contain their targets as strings
+  test('Test two calorie intervals with their targets as strings', () => {
+    const testSegment = createWorkoutSegment(basicConfig)
+    testSegment.setStart(startingPoint)
+    testSegment.summarize([{ type: 'calories', targetCalories: '20' }, { type: 'calories', targetCalories: '20' }])
+    testType(testSegment, 'calories')
+    testTargetCalories(testSegment, startingPoint, 40)
+    testCaloriesToEnd(testSegment, startingPoint, 40)
+  })
+
+  test('Test two calorie intervals with their targets as floating point strings', () => {
+    const testSegment = createWorkoutSegment(basicConfig)
+    testSegment.setStart(startingPoint)
+    testSegment.summarize([{ type: 'calories', targetCalories: '20.5' }, { type: 'calories', targetCalories: '20.5' }])
+    testType(testSegment, 'calories')
+    testTargetCalories(testSegment, startingPoint, 41)
+    testCaloriesToEnd(testSegment, startingPoint, 41)
+  })
+
+  test('Test two calorie intervals with their targets as numbers', () => {
+    const testSegment = createWorkoutSegment(basicConfig)
+    testSegment.setStart(startingPoint)
+    testSegment.summarize([{ type: 'calories', targetCalories: 20 }, { type: 'calories', targetCalories: 20 }])
+    testType(testSegment, 'calories')
+    testTargetCalories(testSegment, startingPoint, 40)
+    testCaloriesToEnd(testSegment, startingPoint, 40)
+  })
+
+  test('Test a calorie interval followed by a rest interval, which has no calorie target', () => {
+    const testSegment = createWorkoutSegment(basicConfig)
+    testSegment.setStart(startingPoint)
+    testSegment.summarize([{ type: 'calories', targetCalories: '20' }, { type: 'rest', targetTime: '60' }])
+    testType(testSegment, 'calories')
+    testTargetCalories(testSegment, startingPoint, 20)
+    testCaloriesToEnd(testSegment, startingPoint, 20)
+  })
+
+  test('Test a calorie interval followed by a calorie interval without a target, which makes the total undetermined', () => {
+    const testSegment = createWorkoutSegment(basicConfig)
+    testSegment.setStart(startingPoint)
+    testSegment.summarize([{ type: 'calories', targetCalories: '20' }, { type: 'calories' }])
+    testType(testSegment, 'justrow')
+    testTargetCalories(testSegment, startingPoint, undefined)
+    testCaloriesToEnd(testSegment, startingPoint, undefined)
+  })
+})
+
 // ToDo: Test the project EndTime and project EndDistance functions
 
 function testDistanceFromStart (testedSegment, testedDatapoint, expectedValue) {
@@ -480,4 +536,16 @@ function testMaximumPower (testedSegment, testedDatapoint, expectedValue) {
 
 function testMinimumPower (testedSegment, testedDatapoint, expectedValue) {
   assert.strictEqual(testedSegment.metrics(testedDatapoint).power.minimum, expectedValue, `Expected minimum power to be ${expectedValue}, encountered ${testedSegment.metrics(testedDatapoint).power.minimum}`)
+}
+
+function testType (testedSegment, expectedValue) {
+  assert.strictEqual(testedSegment.type(), expectedValue, `Expected type to be ${expectedValue}, encountered ${testedSegment.type()}`)
+}
+
+function testTargetCalories (testedSegment, testedDatapoint, expectedValue) {
+  assert.strictEqual(testedSegment.metrics(testedDatapoint).calories.target, expectedValue, `Expected target calories to be ${expectedValue}, encountered ${testedSegment.metrics(testedDatapoint).calories.target}`)
+}
+
+function testCaloriesToEnd (testedSegment, testedDatapoint, expectedValue) {
+  assert.strictEqual(testedSegment.metrics(testedDatapoint).calories.toEnd, expectedValue, `Expected calories to end to be ${expectedValue}, encountered ${testedSegment.metrics(testedDatapoint).calories.toEnd}`)
 }

@@ -292,7 +292,7 @@ export function createWorkoutSegment (config: WorkoutSegmentConfig): WorkoutSegm
               totalTime = totalTime + Number(intervals[intervalNumber].targetTime)
               break
             case (intervals[intervalNumber].type === 'calories' && (intervals[intervalNumber].targetCalories ?? 0) > 0):
-              totalCalories = totalCalories + (intervals[intervalNumber].targetCalories ?? 0)
+              totalCalories = totalCalories + Number(intervals[intervalNumber].targetCalories)
               break
             case (intervals[intervalNumber].type === 'justrow'):
               containsJustRow = true
