@@ -245,7 +245,7 @@ export function createWorkoutSegment (config: WorkoutSegmentConfig): WorkoutSegm
   }
 
   /**
-   * @description Sets the start timestamp. We keep our own copy, as the SessionManager hands the same Date to all three segments
+   * @description Sets the start timestamp. We keep our own copy, so the start can't move when the Date is changed elsewhere
    */
   function setStartTimestamp (timestamp: Date): void {
     _startTimestamp = new Date(timestamp.getTime())

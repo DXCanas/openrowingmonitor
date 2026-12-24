@@ -231,11 +231,9 @@ export function createSessionManager (config: Config): SessionManager {
         StartOrResumeTraining()
         sessionState = 'Rowing'
         metrics.metricsContext.isSessionStart = true
-        // eslint-disable-next-line no-case-declarations -- Code clarity outweighs lint rules
-        const startTimestamp = new Date(metrics.timestamp.getTime() - metrics.totalMovingTime * 1000)
-        session.setStartTimestamp(startTimestamp)
-        interval.setStartTimestamp(startTimestamp)
-        split.setStartTimestamp(startTimestamp)
+        session.setStartTimestamp(new Date(metrics.timestamp.getTime() - session.movingTimeSinceStart(metrics) * 1000))
+        interval.setStartTimestamp(new Date(metrics.timestamp.getTime() - interval.movingTimeSinceStart(metrics) * 1000))
+        split.setStartTimestamp(new Date(metrics.timestamp.getTime() - split.movingTimeSinceStart(metrics) * 1000))
         emitMetrics(metrics)
         break
       case (sessionState === 'WaitingForStart'):
