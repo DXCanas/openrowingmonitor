@@ -76,13 +76,11 @@ export function createApp (app: AppInterface) {
   }
 
   async function requestWakeLock () {
-    // Chrome enables the new Wake Lock API only if the connection is secured via SSL
-    // This is quite annoying for IoT use cases like this one, where the device sits on the
-    // local network and is directly addressed by its IP.
-    // In this case the only way of using SSL is by creating a self signed certificate, and
-    // that would pop up different warnings in the browser (and also prevents fullscreen via
-    // a home screen icon so it can show these warnings). Okay, enough ranting :-)
-    // In this case we use the good old hacky way of keeping the screen on via a hidden video.
+    // NoSleep uses the native Wake Lock API when the browser supports it, and a hidden video otherwise.
+    // Browsers only offer that API in a secure context (https or localhost). ORM is normally served
+    // over plain http and directly addressed by its IP on the local network, so there we still depend
+    // on the video. Using https would require a certificate that the browser trusts, which is quite
+    // annoying for IoT use cases like this one.
     const noSleep = new NoSleep()
     document.addEventListener('click', function enableNoSleep () {
       document.removeEventListener('click', enableNoSleep, false)
