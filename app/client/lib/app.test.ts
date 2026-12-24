@@ -36,6 +36,23 @@ class MockWebSocket {
 
 vi.stubGlobal('WebSocket', MockWebSocket)
 
+// Stands in for the browser granting or refusing to keep the screen on. Like the real package, enable() never throws, but reports the result in enabled
+const { MockNoSleep } = vi.hoisted(() => {
+  class MockNoSleep {
+    static instances: MockNoSleep[] = []
+    enabled = false
+    isGranted = true
+    enable = vi.fn(async () => { this.enabled = this.isGranted })
+
+    constructor () {
+      MockNoSleep.instances.push(this)
+    }
+  }
+  return { MockNoSleep }
+})
+
+vi.mock('@zakj/no-sleep', () => ({ default: MockNoSleep }))
+
 // We need to dynamically import createApp after mocking
 let createApp: typeof import('../lib/app').createApp
 
@@ -97,6 +114,57 @@ describe('websocket url', () => {
 
   test('should not encrypt the connection to port 80 when the dev server uses https', () => {
     expect(websocketUrlFor('https://localhost:5173/', { dev: true })).toBe('ws://localhost:80/websocket')
+  })
+})
+
+describe('requestWakeLock', () => {
+  function createNoSleep ({ isGranted }: { isGranted: boolean }) {
+    createTestApp()
+    const noSleep = MockNoSleep.instances[MockNoSleep.instances.length - 1]
+    noSleep.isGranted = isGranted
+    return noSleep
+  }
+
+  async function click () {
+    document.dispatchEvent(new Event('click'))
+    await Promise.resolve()
+  }
+
+  test('should wait for a click before keeping the screen on', async () => {
+    const noSleep = createNoSleep({ isGranted: true })
+    expect(noSleep.enable).not.toHaveBeenCalled()
+
+    await click()
+    expect(noSleep.enable).toHaveBeenCalledTimes(1)
+  })
+
+  test('should not ask again once the screen is kept on', async () => {
+    const noSleep = createNoSleep({ isGranted: true })
+
+    await click()
+    await click()
+    expect(noSleep.enable).toHaveBeenCalledTimes(1)
+  })
+
+  test('should try again on the next click when it was refused', async () => {
+    const noSleep = createNoSleep({ isGranted: false })
+    await click()
+    expect(noSleep.enabled).toBe(false)
+
+    noSleep.isGranted = true
+    await click()
+    expect(noSleep.enable).toHaveBeenCalledTimes(2)
+    expect(noSleep.enabled).toBe(true)
+  })
+
+  test('should try again on the next click when it was lost later on', async () => {
+    const noSleep = createNoSleep({ isGranted: true })
+    await click()
+
+    noSleep.enabled = false
+    await click()
+    expect(noSleep.enable).toHaveBeenCalledTimes(2)
+    expect(noSleep.enabled).toBe(true)
   })
 })
 

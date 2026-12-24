@@ -82,9 +82,9 @@ export function createApp (app: AppInterface) {
     // on the video. Using https would require a certificate that the browser trusts, which is quite
     // annoying for IoT use cases like this one.
     const noSleep = new NoSleep()
-    document.addEventListener('click', function enableNoSleep () {
-      document.removeEventListener('click', enableNoSleep, false)
-      noSleep.enable()
+    // The browser can refuse this (e.g. when the battery is low), so every click tries again as long as it isn't enabled
+    document.addEventListener('click', () => {
+      if (!noSleep.enabled) { noSleep.enable() }
     }, false)
   }
 
