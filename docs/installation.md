@@ -192,6 +192,29 @@ The default installation will run OpenRowingMonitor with root permissions. You c
 sudo setcap cap_net_bind_service,cap_net_raw=+eip $(eval readlink -f `which node`)
 ```
 
+#### Using the webinterface over HTTPS (optional)
+
+OpenRowingMonitor's webserver only supports HTTP, which is fine for normal use. Browsers only offer some functions to pages that are opened via HTTPS, however, like the native way to keep the screen of your phone or tablet on. To use these, you need something in front of OpenRowingMonitor that handles HTTPS and also forwards websockets.
+
+One way to do this is [Tailscale](https://tailscale.com/), a private network between your own devices. It can provide a certificate that browsers trust. When Tailscale runs on both the Raspberry Pi and your phone or tablet, use the following command on the Raspberry Pi:
+
+```zsh
+sudo tailscale serve --bg --https=443 http://127.0.0.1:80
+```
+
+If HTTPS isn't enabled yet for your Tailscale network, the command will help you to [enable it](https://tailscale.com/docs/how-to/set-up-https-certificates). After this, it shows the address to use, like `https://<machine name>.<tailnet name>.ts.net`. The normal HTTP address will continue to work.
+
+> [!IMPORTANT]
+> The full name of your Raspberry Pi, including the name of your Tailscale network, will be published in a public list of certificates, and can't be removed from it. This can also happen when you use `tailscale serve --http`. So change the machine name first if it contains something you want to keep private. Being on this list doesn't give others access to your Raspberry Pi.
+
+The webinterface doesn't have a password, so please don't make it accessible from the internet, for example via Tailscale Funnel.
+
+To stop using HTTPS, use:
+
+```zsh
+sudo tailscale serve --https=443 off
+```
+
 #### To access ANT+ USB sticks
 
 Create a file `/etc/udev/rules.d/51-garmin-usb.rules` with the following content:
