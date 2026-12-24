@@ -207,6 +207,8 @@ export class Pm5RowingService extends GattService {
   notifyData (metrics) {
     if (metrics.metricsContext === undefined) { return }
     if (!(metrics.sessionState === 'Stopped' && !metrics.metricsContext.isSessionStop)) { this.#lastKnownMetrics = structuredClone(metrics) }
+    // An interval's moving time only runs backwards when a new interval has replaced it (i.e. a reset or a new workout plan during a pause), so what was rowed before the pause no longer belongs to the current split
+    if (this.#partialC2SplitMetrics !== null && metrics.interval.movingTime.sinceStart < this.#partialC2SplitMetrics.interval.movingTime.sinceStart) { this.#partialC2SplitMetrics = null }
     if (this.#partialC2SplitMetrics !== null) { this.#lastKnownMetrics = mergeTwoSplits(this.#partialC2SplitMetrics, this.#lastKnownMetrics) }
     if (this.#lastActiveIntervalMetrics !== null && metrics.sessionState !== 'Stopped') { this.#lastKnownMetrics = appendPauseIntervalToActiveInterval(this.#lastActiveIntervalMetrics, structuredClone(metrics)) }
     this.#lastKnownMetrics.split.C2number = this.#C2SplitNumber
