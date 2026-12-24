@@ -36,6 +36,10 @@ const baseConfig = { // Based on Concept 2 settings, as this is the validation s
   magicConstant: 2.8
 }
 
+// Placement error of each magnet (in degrees), and the flank length of the Theoretical_Model profile, as used by the Paused_xx tests
+const magnetErrors = [0, 1, -0.7, -0.3, 0.2, -0.2]
+const flankLength = rowerProfiles.Theoretical_Model.flankLength
+
 /**
  * @description Test behaviour for no datapoints
  */
@@ -1256,8 +1260,180 @@ test('TopiomV2_01: Correct Flywheel behaviour with a Topiom V2', async () => {
 })
 
 /**
+ * The Paused_xx tests below cover the behaviour of a coasting flywheel while the metrics are paused, with known placement errors for each magnet.
+ * The session level tests with the same prefix can be found in SessionManager.test.js
+ */
+
+/**
+ * @description Test if no magnet is corrected while the flywheel is paused, as the position of the flywheel isn't tracked, regardless of the magnet at which the pause started
+ */
+test('Paused_01a: A paused flywheel should not apply the correction of a single magnet to all impulses', () => {
+  for (let startMagnet = 0; startMagnet < 6; startMagnet++) {
+    const { flywheel, spin } = createSpinningFlywheel()
+    spin(startMagnet)
+    testPauseUsesMeasuredTimes(flywheel, spin)
+  }
+})
+
+/**
+ * @description Test if the pause has no effect on the measurements of a machine with a single magnet, as there is nothing to correct
+ */
+test('Paused_03a: A paused flywheel with a single magnet should use the measured times', () => {
+  const { flywheel, spin } = createSpinningFlywheel({ numOfImpulsesPerRevolution: 1 })
+  testPauseUsesMeasuredTimes(flywheel, spin)
+})
+
+/**
+ * @description Test if the pause has no effect on the measurements of a machine where the systematic error filter is turned off
+ */
+test('Paused_03b: A paused flywheel with the systematic error filter turned off should use the measured times', () => {
+  const { flywheel, spin } = createSpinningFlywheel({ systematicErrorAgressiveness: 0 })
+  testPauseUsesMeasuredTimes(flywheel, spin)
+})
+
+/**
+ * @description Test if a flywheel with magnet errors reaches its minimum speed at the same impulse as a flywheel without them, for each magnet the pause can start at
+ */
+test('Paused_04a: A paused flywheel that is spun up again should reach its minimum speed without delay', () => {
+  const expectedNumberOfImpulses = impulsesUntilMinimumSpeed([0, 0, 0, 0, 0, 0])
+  for (let startMagnet = 0; startMagnet < 6; startMagnet++) {
+    const rotatedErrors = magnetErrors.map((_error, i) => magnetErrors[(i + startMagnet) % 6])
+    const numberOfImpulses = impulsesUntilMinimumSpeed(rotatedErrors)
+    assert.ok(Math.abs(numberOfImpulses - expectedNumberOfImpulses) <= 1, `minimum speed should be reached after ${expectedNumberOfImpulses} impulses, is ${numberOfImpulses} for start magnet ${startMagnet}`)
+  }
+})
+
+/**
+ * @description Test if the systematic error filter picks up the magnets again after a resume, for pauses that are and aren't a whole number of revolutions
+ */
+test('Paused_04b: The systematic error filter should stay aligned with the magnets after a resume', () => {
+  for (let pauseLength = 36; pauseLength < 42; pauseLength++) {
+    const { flywheel, spin, learnMagnetErrors } = createSpinningFlywheel()
+    flywheel.maintainStateOnly()
+    spin(pauseLength)
+    flywheel.maintainStateAndMetrics()
+    learnMagnetErrors()
+    // The impulses that are already in the flank have been corrected before the filter was completely updated
+    spin(flankLength)
+    for (let i = 0; i < 6; i++) {
+      testRelativeDeltaTimeError(flywheel, spin(1).ideal, 0.01, `impulse ${i} after a pause of ${pauseLength} impulses`)
+    }
+  }
+})
+
+/**
+ * @description Test if a reset during a pause leaves nothing behind, by comparing it with a new flywheel
+ */
+test('Paused_07: A reset while paused should result in a flywheel that behaves like a new one', () => {
+  const { flywheel, spin } = createSpinningFlywheel()
+  flywheel.maintainStateOnly()
+  spin(40)
+  flywheel.reset()
+  const newFlywheel = createFlywheel(deepMerge(rowerProfiles.DEFAULT, rowerProfiles.Theoretical_Model))
+
+  const resetResults = learnAndPause(flywheel)
+  const newResults = learnAndPause(newFlywheel)
+  assert.equal(resetResults, newResults)
+})
+
+/**
  * @todo Test behaviour after reset
  */
+
+/**
+ * @param {object} overrides - changes to the rower profile of the theoretical model
+ * @param {array} errors - the placement error of each magnet (in degrees)
+ * @returns {object} a flywheel that is spinning down freely and has learned the placement errors, and the functions to keep it spinning
+ */
+function createSpinningFlywheel (overrides = {}, errors = magnetErrors) {
+  const flywheel = createFlywheel(deepMerge(rowerProfiles.DEFAULT, rowerProfiles.Theoretical_Model, overrides))
+  const idealDeltaTimes = []
+  const measuredDeltaTimes = []
+
+  // Lets the flywheel spin for a number of impulses, slowing down through drag alone unless told otherwise. Returns the error-free and measured time of the impulse just before the flank
+  function spin (numberOfImpulses, speedFactor = 1.00071) {
+    for (let i = 0; i < numberOfImpulses; i++) {
+      const idealDeltaTime = idealDeltaTimes.length > 0 ? idealDeltaTimes[idealDeltaTimes.length - 1] * speedFactor : 0.006
+      measuredDeltaTimes.push(measuredDeltaTime(idealDeltaTime, idealDeltaTimes.length, errors))
+      idealDeltaTimes.push(idealDeltaTime)
+      flywheel.pushValue(measuredDeltaTimes[measuredDeltaTimes.length - 1])
+    }
+    return {
+      ideal: idealDeltaTimes[idealDeltaTimes.length - 1 - flankLength],
+      measured: measuredDeltaTimes[measuredDeltaTimes.length - 1 - flankLength]
+    }
+  }
+
+  function learnMagnetErrors () {
+    spin(30)
+    flywheel.markRecoveryPhaseStart()
+    spin(540)
+    flywheel.markRecoveryPhaseCompleted()
+    spin(300)
+  }
+
+  flywheel.maintainStateAndMetrics()
+  learnMagnetErrors()
+  return { flywheel, spin, learnMagnetErrors }
+}
+
+function measuredDeltaTime (idealDeltaTime, impulseNumber, errors = magnetErrors) {
+  return idealDeltaTime * (60 + errors[impulseNumber % 6]) / 60
+}
+
+function impulsesUntilMinimumSpeed (errors) {
+  const { flywheel, spin } = createSpinningFlywheel({}, errors)
+  spin(720)
+  flywheel.maintainStateOnly()
+  spin(300)
+  assert.ok(!flywheel.isAboveMinimumSpeed(), 'flywheel should be below its minimum speed before it is spun up')
+  let numberOfImpulses = 0
+  while (!flywheel.isAboveMinimumSpeed() && numberOfImpulses < 500) {
+    spin(1, 0.997)
+    numberOfImpulses++
+  }
+  return numberOfImpulses
+}
+
+function learnAndPause (flywheel) {
+  const results = []
+  let impulseNumber = 0
+  const spin = (numberOfImpulses) => {
+    for (let i = 0; i < numberOfImpulses; i++) {
+      flywheel.pushValue(measuredDeltaTime(0.006 * Math.pow(1.00071, impulseNumber), impulseNumber))
+      results.push([flywheel.deltaTime(), flywheel.spinningTime(), flywheel.angularPosition(), flywheel.angularVelocity(), flywheel.dragFactor(), flywheel.isAboveMinimumSpeed()])
+      impulseNumber++
+    }
+  }
+  // The new session starts with a flywheel that is already spinning before the metrics are maintained
+  spin(20)
+  flywheel.maintainStateAndMetrics()
+  spin(30)
+  flywheel.markRecoveryPhaseStart()
+  spin(540)
+  flywheel.markRecoveryPhaseCompleted()
+  spin(300)
+  flywheel.maintainStateOnly()
+  spin(40)
+  flywheel.maintainStateAndMetrics()
+  spin(20)
+  return results
+}
+
+function testPauseUsesMeasuredTimes (flywheel, spin) {
+  flywheel.maintainStateOnly()
+  spin(40)
+  // The flank still contains the impulses that were received during the pause, resuming makes them visible
+  flywheel.maintainStateAndMetrics()
+  for (let i = 0; i < flankLength; i++) {
+    testDeltaTime(flywheel, spin(1).measured)
+  }
+}
+
+function testRelativeDeltaTimeError (flywheel, idealDeltaTime, maximumError, description) {
+  const relativeError = Math.abs((flywheel.deltaTime() / idealDeltaTime) - 1)
+  assert.ok(relativeError < maximumError, `deltaTime should be within ${maximumError * 100}% of ${idealDeltaTime} sec, is ${flywheel.deltaTime()} for ${description}`)
+}
 
 function testDeltaTime (flywheel, expectedValue) {
   assert.ok(flywheel.deltaTime() === expectedValue, `deltaTime should be ${expectedValue} sec at ${flywheel.spinningTime()} sec, is ${flywheel.deltaTime()}`)

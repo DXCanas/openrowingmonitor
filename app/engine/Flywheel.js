@@ -159,6 +159,8 @@ export function createFlywheel (rowerSettings) {
    */
   function maintainStateOnly () {
     maintainMetrics = false
+    // The impulse count stands still while we don't maintain metrics, so the filter can't tell which magnet is passing. We reset it, as correcting all impulses for the same magnet makes a coasting flywheel seem faster or slower than it is
+    cyclicErrorFilter.resetFilterConfiguration()
   }
 
   /**

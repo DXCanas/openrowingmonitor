@@ -41,6 +41,15 @@
  * - Sportstech_WRX700_08: Single time interval (no splits) after an overwrite of the workout before rowing start
  * - Sportstech_WRX700_09: underrun of a time interval with splits
  * - TopiomV2_01: Stresstest of the number of intervals (more than 100)
+ * - Paused_01b: 'justrow' session on a machine with magnet errors, coasting after the last stroke, for each magnet at which the pause can start
+ * - Paused_04c: 'justrow' session on a machine with magnet errors, coasting to a standstill and rowing again
+ * - Paused_05a: Two distance intervals with a timed rest, where the rest ends while the flywheel is just below its minimum speed
+ * - Paused_05b: Two distance intervals with a timed rest, coasting to a standstill before rowing the second interval
+ * - Paused_05c: Two distance intervals with a timed rest, rowing during the rest
+ * - Paused_05d: Two distance intervals with a timed rest, where the rest ends while the flywheel is still spinning fast
+ * - Paused_05e: Distance interval followed by an untimed rest as last interval
+ * - Paused_06a: Coasting after a stop command
+ * - Paused_06b: Coasting after the end of the last interval
  */
 import { test } from 'uvu'
 import * as assert from 'uvu/assert'
@@ -7453,8 +7462,235 @@ test('TopiomV2_01: Data for the Topiom V2 should produce plausible results for 9
 })
 
 /**
- * @todo Add tests for rest intervals
+ * The Paused_xx tests below cover pauses, rest intervals and stops while the flywheel is coasting, on a machine with known placement errors for each magnet.
+ * The Flywheel level tests with the same prefix can be found in Flywheel.test.js
  */
+
+/**
+ * @description Test if a coasting flywheel doesn't resume the session. Skipping some impulses in the coast changes the magnet at which the pause starts
+ */
+for (let skippedImpulses = 0; skippedImpulses < 6; skippedImpulses++) {
+  test(`Paused_01b: coasting after the last stroke should pause the session once, with ${skippedImpulses} impulses skipped`, async () => {
+    const { sessionManager, resumes, row } = await createSessionWithMagnetErrors({ firstMagnet: 4 })
+    row(0, 62)
+    row(62, 75, skippedImpulses)
+    assert.equal(resumes, [])
+    testSessionState(sessionManager, 'Paused')
+    testTotalNumberOfStrokes(sessionManager, 19)
+    assert.ok(sessionManager.getMetrics().totalMovingTime < 63, `totalMovingTime should be below 63 sec, is ${sessionManager.getMetrics().totalMovingTime}`)
+    assert.ok(sessionManager.getMetrics().totalLinearDistance < 238, `totalLinearDistance should be below 238 meters, is ${sessionManager.getMetrics().totalLinearDistance}`)
+  })
+}
+
+/**
+ * @description Test if rowing after a pause is still picked up, and only then
+ */
+test('Paused_04c: rowing after a pause should resume the session once', async () => {
+  const { sessionManager, resumes, row, time } = await createSessionWithMagnetErrors({ firstMagnet: 4 })
+  row(0, 75)
+  testSessionState(sessionManager, 'Paused')
+  const startOfRowing = time()
+  row(0, 30)
+  testSessionState(sessionManager, 'Rowing')
+  assert.is(resumes.length, 1)
+  testResumedWithin(resumes[0], startOfRowing, 2)
+})
+
+/**
+ * @description Test if a rest that ends just after the flywheel dropped below its minimum speed doesn't start the next interval
+ */
+test('Paused_05a: coasting at the end of a timed rest should not start the next interval', async () => {
+  const { sessionManager, resumes, row } = await createSessionWithMagnetErrors({ firstMagnet: 2, workout: restWorkout(230, 100) })
+  row(0, 63.92)
+  testIntervalType(sessionManager, 'rest')
+  await endOfRest()
+  row(63.92, 75)
+  assert.equal(resumes, [])
+  testSessionState(sessionManager, 'Paused')
+  testIntervalType(sessionManager, 'rest')
+  testIntervalWorkoutStepNumber(sessionManager, 1)
+})
+
+/**
+ * @description Test if the next interval starts with the first rowing after the rest, and at its own zero
+ */
+test('Paused_05b: the next interval should start from zero when rowing starts after a timed rest', async () => {
+  const { sessionManager, resumes, row, time } = await createSessionWithMagnetErrors({ firstMagnet: 3, workout: restWorkout(230, 100) })
+  row(0, 64.3)
+  await endOfRest()
+  row(64.3, 75)
+  assert.equal(resumes, [])
+  testSessionState(sessionManager, 'Paused')
+  const startOfRowing = time()
+  const distanceAtRest = sessionManager.getMetrics().totalLinearDistance
+  row(0, 20)
+  testSessionState(sessionManager, 'Rowing')
+  assert.is(resumes.length, 1)
+  testResumedWithin(resumes[0], startOfRowing, 2)
+  testIntervalType(sessionManager, 'distance')
+  testIntervalWorkoutStepNumber(sessionManager, 2)
+  testIntervalStartsAt(sessionManager, resumes[0], distanceAtRest)
+})
+
+/**
+ * @description Test if rowing during a timed rest is ignored until the rest has ended
+ */
+test('Paused_05c: rowing during a timed rest should not count until the rest has ended', async () => {
+  const { sessionManager, resumes, row, time } = await createSessionWithMagnetErrors({ firstMagnet: 3, workout: restWorkout(200, 100) })
+  row(0, 75)
+  const distanceAtRest = sessionManager.getMetrics().totalLinearDistance
+  const strokesAtRest = sessionManager.getMetrics().totalNumberOfStrokes
+  row(0, 12)
+  assert.equal(resumes, [])
+  testTotalLinearDistance(sessionManager, distanceAtRest)
+  testTotalNumberOfStrokes(sessionManager, strokesAtRest)
+  await endOfRest()
+  const endOfRestTime = time()
+  row(12, 20)
+  assert.is(resumes.length, 1)
+  testResumedWithin(resumes[0], endOfRestTime, 0.1)
+  testIntervalWorkoutStepNumber(sessionManager, 2)
+  testIntervalStartsAt(sessionManager, resumes[0], distanceAtRest)
+})
+
+/**
+ * @description Test if a flywheel that still spins well above its minimum speed when the rest ends starts the next interval at once
+ */
+test('Paused_05d: a flywheel that is still spinning at the end of a timed rest should start the next interval', async () => {
+  const { sessionManager, resumes, row, time } = await createSessionWithMagnetErrors({ firstMagnet: 3, workout: restWorkout(200, 100) })
+  row(0, 56)
+  assert.equal(resumes, [])
+  const distanceAtRest = sessionManager.getMetrics().totalLinearDistance
+  await endOfRest()
+  const endOfRestTime = time()
+  row(56, 57)
+  assert.is(resumes.length, 1)
+  testResumedWithin(resumes[0], endOfRestTime, 0.1)
+  testIntervalWorkoutStepNumber(sessionManager, 2)
+  testIntervalStartsAt(sessionManager, resumes[0], distanceAtRest)
+})
+
+/**
+ * @description Test if an untimed rest as last interval doesn't keep counting while the flywheel is coasting below its minimum speed
+ */
+for (const firstMagnet of [0, 1]) {
+  test(`Paused_05e: coasting in an untimed rest as last interval should not add moving time, with first magnet ${firstMagnet}`, async () => {
+    const { sessionManager, row } = await createSessionWithMagnetErrors({ firstMagnet, workout: [{ type: 'distance', targetDistance: 237.4 }, { type: 'rest', targetTime: 0 }] })
+    row(0, 75)
+    testSessionState(sessionManager, 'Paused')
+    testIntervalType(sessionManager, 'rest')
+    testIntervalWorkoutStepNumber(sessionManager, 1)
+    assert.ok(sessionManager.getMetrics().totalMovingTime < 63, `totalMovingTime should be below 63 sec, is ${sessionManager.getMetrics().totalMovingTime}`)
+  })
+}
+
+/**
+ * @description Test if a stopped session isn't changed by a flywheel that coasts to a standstill
+ */
+test('Paused_06a: coasting after a stop command should not change the session', async () => {
+  const { sessionManager, resumes, row } = await createSessionWithMagnetErrors({ firstMagnet: 4 })
+  row(0, 60)
+  sessionManager.handleCommand('stop')
+  testClosedSessionWhileCoasting(sessionManager, resumes, row, 60)
+})
+
+/**
+ * @description Test if a completed session isn't changed by a flywheel that coasts to a standstill
+ */
+test('Paused_06b: coasting after the end of the last interval should not change the session', async () => {
+  const { sessionManager, resumes, row } = await createSessionWithMagnetErrors({ firstMagnet: 4, workout: [{ type: 'distance', targetDistance: 230 }] })
+  row(0, 62)
+  testClosedSessionWhileCoasting(sessionManager, resumes, row, 62)
+})
+
+/**
+ * @param {object} options
+ * @param {integer} options.firstMagnet - the magnet that provides the first impulse
+ * @param {array} options.workout - the intervals of the workout, a 'justrow' session if omitted
+ * @returns {object} a session on the theoretical model with magnet placement errors, a function to row a part (in seconds) of its recording, and the times of all resumes
+ */
+async function createSessionWithMagnetErrors ({ firstMagnet, workout }) {
+  // Placement error of each magnet (in degrees)
+  const magnetErrors = [0, 1, -0.7, -0.3, 0.2, -0.2]
+  const testConfig = {
+    loglevel: {
+      default: 'silent',
+      RowingEngine: 'silent'
+    },
+    numOfPhasesForAveragingScreenData: 2,
+    userSettings: {
+      sex: 'male'
+    },
+    // The slightly longer maximumTimeBetweenImpulses lets the flywheel drop below its minimum speed around the time the pause starts
+    rowerSettings: deepMerge(rowerProfiles.DEFAULT, rowerProfiles.Theoretical_Model, { maximumTimeBetweenImpulses: 0.0155 })
+  }
+  const sessionManager = createSessionManager(testConfig)
+  const recording = []
+  await replayRowingSession((currentDt) => recording.push(currentDt), { filename: 'recordings/Theoretical_Simulation_Clean.csv', realtime: false, loop: false })
+
+  const resumes = []
+  let time = 0
+  let impulseNumber = firstMagnet
+  sessionManager.on('metricsUpdate', (metrics) => {
+    if (metrics.metricsContext.isPauseEnd) { resumes.push({ time, distance: metrics.totalLinearDistance }) }
+  })
+  if (workout) { sessionManager.handleCommand('updateIntervalSettings', workout) }
+
+  function impulseAt (seconds) {
+    let elapsedTime = 0
+    let impulse = 0
+    while (elapsedTime < seconds) {
+      elapsedTime += recording[impulse]
+      impulse++
+    }
+    return impulse
+  }
+
+  function row (from, to, skippedImpulses = 0) {
+    for (const idealCurrentDt of recording.slice(impulseAt(from) + skippedImpulses, impulseAt(to))) {
+      const currentDt = idealCurrentDt * (60 + magnetErrors[impulseNumber % 6]) / 60
+      impulseNumber++
+      time += currentDt
+      sessionManager.handleRotationImpulse(currentDt)
+    }
+  }
+
+  return { sessionManager, resumes, row, time: () => time }
+}
+
+function restWorkout (firstDistance, secondDistance) {
+  return [
+    { type: 'distance', targetDistance: firstDistance },
+    { type: 'rest', targetTime: 0.3 },
+    { type: 'distance', targetDistance: secondDistance }
+  ]
+}
+
+function endOfRest () {
+  // The rest timer runs in real time, with steps of 100 ms
+  return new Promise((resolve) => { setTimeout(resolve, 600) })
+}
+
+function testResumedWithin (resume, startTime, maximumDelay) {
+  assert.ok(resume.time >= startTime && resume.time - startTime < maximumDelay, `session should resume within ${maximumDelay} sec, took ${resume.time - startTime} sec`)
+}
+
+function testIntervalStartsAt (sessionManager, resume, distanceAtRest) {
+  // Nothing may be lost or added between the rest and the start of the interval
+  assert.ok(Math.abs(resume.distance - distanceAtRest) < 0.1, `interval should start at ${distanceAtRest} meters, is ${resume.distance}`)
+  const expectedDistance = sessionManager.getMetrics().totalLinearDistance - resume.distance
+  assert.ok(Math.abs(sessionManager.getMetrics().interval.distance.fromStart - expectedDistance) < 0.1, `interval distance should be ${expectedDistance} meters, is ${sessionManager.getMetrics().interval.distance.fromStart}`)
+}
+
+function testClosedSessionWhileCoasting (sessionManager, resumes, row, startOfCoast) {
+  const { totalLinearDistance, totalMovingTime, totalNumberOfStrokes } = sessionManager.getMetrics()
+  row(startOfCoast, 75)
+  assert.equal(resumes, [])
+  testSessionState(sessionManager, 'Stopped')
+  testTotalLinearDistance(sessionManager, totalLinearDistance)
+  testTotalMovingTime(sessionManager, totalMovingTime)
+  testTotalNumberOfStrokes(sessionManager, totalNumberOfStrokes)
+}
 
 function testSessionState (sessionManager, expectedValue) {
   assert.ok(sessionManager.getMetrics().sessionState === expectedValue, `session state should be ${expectedValue} at ${sessionManager.getMetrics().totalMovingTime} is ${sessionManager.getMetrics().sessionState}`)
